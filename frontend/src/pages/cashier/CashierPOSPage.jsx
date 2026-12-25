@@ -175,11 +175,16 @@ export default function CashierPOSPage() {
   const handleMarkPaid = async (order) => {
     if (!order.payment?.id) return;
     try {
-      await api.patch(`/payments/${order.payment.id}/status`, {
+      const res = await api.patch(`/payments/${order.payment.id}/status`, {
         status: 'PAID',
         method: order.payment.method,
       });
-      toast.success(`Payment settled for Order #${order.orderNumber}`);
+      const emailStatus = res.data?.data?.billEmailStatus;
+      toast.success(
+        emailStatus?.sent
+          ? `Payment settled for Order #${order.orderNumber} · PDF bill emailed to ${emailStatus.to}`
+          : `Payment settled for Order #${order.orderNumber}`
+      );
       refetchOrders();
     } catch (err) {
       toast.error(getErrorMessage(err));

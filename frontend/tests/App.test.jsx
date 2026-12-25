@@ -284,13 +284,13 @@ describe('Food Court & Canteen Frontend Automated Tests', () => {
     expect(await screen.findByText(/Start with ice/i)).toBeInTheDocument();
   });
 
-  it('3. Checkout removes Ranks & Pay-at-Pickup, gates VIP to VIP users, and validates Pay Now options', async () => {
+  it('3. Checkout removes Order Priority & Cash at Counter and pays via Razorpay Dummy modal', async () => {
     localStorage.setItem('canteen_token', 'valid-token');
     api.get.mockImplementation((url) => {
       if (url === '/auth/me') {
         return Promise.resolve({
           data: {
-            data: { id: 'u1', name: 'Madhav Patel', email: 'madhav@canteen.local', phone: '9876543210', role: 'CUSTOMER', isVip: false, isIdVerified: true, verifiedIdCode: 'STU-0001' },
+            data: { id: 'u1', name: 'Madhav Patel', email: 'madhav@canteen.local', phone: '9876543210', role: 'CUSTOMER', isVip: false, isIdVerified: true, verifiedIdCode: 'GST-0001' },
           },
         });
       }
@@ -317,32 +317,36 @@ describe('Food Court & Canteen Frontend Automated Tests', () => {
 
     expect(await screen.findByText(/Veg Cheese Burger/i)).toBeInTheDocument();
     expect(screen.getByText(/GST \(5%\)/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Rank 1/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Pay at Pickup/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Order Priority/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Cash at Counter/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^VIP$/i })).not.toBeInTheDocument();
 
-    // Switch to Pay Now -> UPI and test strict digit-only phone masking
-    fireEvent.click(screen.getByRole('button', { name: /pay now/i }));
-    expect(screen.getByRole('button', { name: /debit card/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /credit card/i })).toBeInTheDocument();
+    // Open Razorpay Dummy modal and pay with UPI
+    await screen.findByDisplayValue('Madhav Patel');
+    fireEvent.click(screen.getByRole('button', { name: /Pay ₹168\.00 with Razorpay/i }));
+    expect(await screen.findByRole('dialog', { name: /Razorpay Test Mode Checkout/i })).toBeInTheDocument();
     fireEvent.change(screen.getByPlaceholderText('yourname@okaxis'), { target: { value: 'madhav@okaxis' } });
+    fireEvent.click(screen.getByRole('button', { name: /Pay ₹168\.00 Now/i }));
 
-    const submitBtn = await screen.findByRole('button', { name: /confirm & place order/i });
-    fireEvent.click(submitBtn);
-
-    await waitFor(() => {
-      expect(api.post).toHaveBeenCalledWith(
-        '/orders',
-        expect.objectContaining({
-          customerName: 'Madhav Patel',
-          customerPhone: '9876543210',
-          orderType: 'NORMAL',
-          paymentMethod: 'UPI',
-          paymentDetails: { upiId: 'madhav@okaxis' },
-          items: [{ foodItemId: 'food-101', quantity: 2 }],
-        })
-      );
-    });
+    await waitFor(
+      () => {
+        expect(api.post).toHaveBeenCalledWith(
+          '/orders',
+          expect.objectContaining({
+            customerName: 'Madhav Patel',
+            customerPhone: '9876543210',
+            orderType: 'NORMAL',
+            paymentMethod: 'UPI',
+            paymentDetails: expect.objectContaining({
+              upiId: 'madhav@okaxis',
+              razorpayPaymentId: expect.stringMatching(/^pay_/),
+            }),
+            items: [{ foodItemId: 'food-101', quantity: 2 }],
+          })
+        );
+      },
+      { timeout: 3500 }
+    );
   });
 
   it('4. Order Tracking Page displays live status timeline and receipt modal', async () => {
@@ -438,7 +442,8 @@ describe('Food Court & Canteen Frontend Automated Tests', () => {
     expect(screen.queryByRole('button', { name: 'Student' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Teacher' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Professor' })).not.toBeInTheDocument();
-    expect(screen.getByText(/Upload Customer ID Proof/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Restaurant \/ Branch/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Upload Customer ID Proof/i)).not.toBeInTheDocument();
 
     const phoneInput = screen.getByPlaceholderText('9876543210');
     fireEvent.change(phoneInput, { target: { value: '98abc76543xyz210' } });
@@ -827,12 +832,16 @@ describe('Food Court & Canteen Frontend Automated Tests', () => {
     expect(await screen.findByText(/Points Discount \(50\.00 pts\)/i)).toBeInTheDocument();
     expect(screen.getByText(/-₹50\.00/i)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Confirm & Place Order/i }));
-    await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith(
-        '/orders',
-        expect.objectContaining({ redeemPoints: 50 })
-      )
+    fireEvent.click(screen.getByRole('button', { name: /Pay ₹160\.00 with Razorpay/i }));
+    expect(await screen.findByRole('dialog', { name: /Razorpay Test Mode Checkout/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Pay ₹160\.00 Now/i }));
+    await waitFor(
+      () =>
+        expect(api.post).toHaveBeenCalledWith(
+          '/orders',
+          expect.objectContaining({ redeemPoints: 50 })
+        ),
+      { timeout: 3500 }
     );
   });
 
@@ -907,29 +916,33 @@ describe('Food Court & Canteen Frontend Automated Tests', () => {
     expect(screen.getByText(/Makhani sauce/i)).toBeInTheDocument();
     expect(screen.getByText(/Gouda/i)).toBeInTheDocument();
     expect(screen.getByText(/Paneer tikka/i)).toBeInTheDocument();
-    expect(screen.getByText(/Real Customized Price \(per pizza\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Real Customized Price \(per item\)/i)).toBeInTheDocument();
     expect(screen.getAllByText(/₹295\.00/i).length).toBeGreaterThanOrEqual(2);
 
     await screen.findByDisplayValue('Aarav Patel');
-    fireEvent.click(screen.getByRole('button', { name: /Confirm & Place Order/i }));
-    await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith(
-        '/orders',
-        expect.objectContaining({
-          items: [
-            {
-              foodItemId,
-              quantity: 1,
-              customization: {
-                type: 'PIZZA',
-                sauceId: 'makhani',
-                cheeseIds: ['gouda', 'mozzarella'],
-                toppingIds: ['paneer-tikka'],
+    fireEvent.click(screen.getByRole('button', { name: /Pay ₹309\.75 with Razorpay/i }));
+    expect(await screen.findByRole('dialog', { name: /Razorpay Test Mode Checkout/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Pay ₹309\.75 Now/i }));
+    await waitFor(
+      () =>
+        expect(api.post).toHaveBeenCalledWith(
+          '/orders',
+          expect.objectContaining({
+            items: [
+              {
+                foodItemId,
+                quantity: 1,
+                customization: {
+                  type: 'PIZZA',
+                  sauceId: 'makhani',
+                  cheeseIds: ['gouda', 'mozzarella'],
+                  toppingIds: ['paneer-tikka'],
+                },
               },
-            },
-          ],
-        })
-      )
+            ],
+          })
+        ),
+      { timeout: 3500 }
     );
   });
 });

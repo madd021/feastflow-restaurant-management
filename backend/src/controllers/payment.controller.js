@@ -1,6 +1,42 @@
 const prisma = require('../config/db');
 const { AppError, asyncHandler, sendSuccess } = require('../utils/errors');
 const { emitPaymentUpdated } = require('../sockets/socketHandler');
+const { generateOrderBillPdfBuffer } = require('../services/pdfService');
+const { sendOrderBillEmail } = require('../services/emailService');
+const { formatOrder } = require('./order.controller');
+
+async function emailPaidBillForOrder(orderId, explicitEmail = null) {
+  try {
+    const [order, settings] = await Promise.all([
+      prisma.order.findUnique({
+        where: { id: orderId },
+        include: {
+          items: true,
+          payment: true,
+          customer: { select: { email: true } },
+        },
+      }),
+      prisma.systemSetting.findUnique({ where: { key: 'DEFAULT' } }),
+    ]);
+
+    const recipientEmail = (explicitEmail && explicitEmail.trim()) || order?.customer?.email || null;
+    if (!order || !recipientEmail) {
+      return { sent: false, reason: 'NO_RECIPIENT_EMAIL' };
+    }
+
+    const formatted = formatOrder(order);
+    const pdfBuffer = await generateOrderBillPdfBuffer(formatted, settings || {});
+    return await sendOrderBillEmail({
+      recipientEmail,
+      order: formatted,
+      pdfBuffer,
+      settings: settings || {},
+      trigger: 'PAYMENT_COMPLETED',
+    });
+  } catch (err) {
+    return { sent: false, reason: err.message };
+  }
+}
 
 const recordPayment = asyncHandler(async (req, res) => {
   const { orderId, method = 'CASH_AT_COUNTER', status = 'PAID' } = req.body;
@@ -64,9 +100,15 @@ const recordPayment = asyncHandler(async (req, res) => {
     },
   });
 
+  const billEmailStatus =
+    status === 'PAID'
+      ? await emailPaidBillForOrder(orderId, req.body?.customerEmail)
+      : { sent: false, reason: 'PAYMENT_NOT_PAID' };
+
   sendSuccess(res, {
     ...updatedPayment.payment,
     amount: Number(updatedPayment.payment.amount),
+    billEmailStatus,
   }, 'Payment status updated.');
 });
 
@@ -130,9 +172,15 @@ const updatePaymentStatus = asyncHandler(async (req, res) => {
     },
   });
 
+  const billEmailStatus =
+    status === 'PAID'
+      ? await emailPaidBillForOrder(result.orderId, req.body?.customerEmail)
+      : { sent: false, reason: 'PAYMENT_NOT_PAID' };
+
   sendSuccess(res, {
     ...result.updated,
     amount: Number(result.updated.amount),
+    billEmailStatus,
   }, `Payment marked as ${status}.`);
 });
 

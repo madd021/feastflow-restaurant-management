@@ -5,7 +5,16 @@ const prisma = require('../config/db');
 const config = require('../config/env');
 const { AppError, asyncHandler, sendSuccess } = require('../utils/errors');
 const { logAuditEvent } = require('../utils/audit');
-const { hasRealSmtpConfig, sendRegistrationOtpEmail } = require('../services/emailService');
+const { hasRealSmtpConfig, getEmailMode, sendRegistrationOtpEmail, sendWelcomeEmail } = require('../services/emailService');
+
+async function generateGuestIdCode(tx) {
+  for (let i = 0; i < 8; i++) {
+    const code = `GST-${crypto.randomInt(1000, 9999)}`;
+    const exists = await tx.user.findUnique({ where: { verifiedIdCode: code }, select: { id: true } });
+    if (!exists) return code;
+  }
+  return `GST-${Date.now().toString().slice(-6)}`;
+}
 
 function sanitizeUser(user) {
   return {
@@ -80,14 +89,14 @@ const sendOtp = asyncHandler(async (req, res) => {
       sent: true,
       mode: emailResult.mode,
       expiresInSeconds: 600,
-      ...(!hasRealSmtpConfig() && config.nodeEnv !== 'production' ? { devOtp: rawOtp } : {}),
+      ...(getEmailMode() === 'local-preview' && config.nodeEnv !== 'production' ? { devOtp: rawOtp } : {}),
     },
     `Verification OTP sent to ${email}.`
   );
 });
 
 const register = asyncHandler(async (req, res) => {
-  const { name, email, phone, password, customerCategory = 'STUDENT', organizationId, otp, idProofUrl } = req.body;
+  const { name, email, phone, password, customerCategory = 'VISITOR', organizationId, otp, idProofUrl } = req.body;
 
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) {
@@ -110,9 +119,6 @@ const register = asyncHandler(async (req, res) => {
   }
 
   const resolvedProofUrl = req.file ? `/uploads/id-proofs/${req.file.filename}` : idProofUrl || null;
-  if (!resolvedProofUrl) {
-    throw new AppError('Please upload your ID proof (Student, Teacher, Professor, or Visitor ID).', 400, 'ID_PROOF_REQUIRED');
-  }
 
   const customerRole = await prisma.role.findUnique({ where: { name: 'CUSTOMER' } });
   if (!customerRole) {
@@ -134,6 +140,7 @@ const register = asyncHandler(async (req, res) => {
 
   const user = await prisma.$transaction(async (tx) => {
     await tx.emailOtp.update({ where: { id: otpRecord.id }, data: { verified: true } });
+    const guestIdCode = await generateGuestIdCode(tx);
     return tx.user.create({
       data: {
         name,
@@ -144,9 +151,10 @@ const register = asyncHandler(async (req, res) => {
         organizationId: resolvedOrgId,
         customerCategory,
         idProofUrl: resolvedProofUrl,
-        idProofStatus: 'PENDING',
-        isIdVerified: false,
-        verifiedIdCode: null,
+        idProofStatus: 'VERIFIED',
+        isIdVerified: true,
+        verifiedIdCode: guestIdCode,
+        idVerifiedAt: new Date(),
         isVip: false,
         isEmailVerified: true,
         isActive: true,
@@ -163,12 +171,29 @@ const register = asyncHandler(async (req, res) => {
     action: 'USER_REGISTER',
     entityType: 'User',
     entityId: user.id,
-    details: { email: user.email, role: 'CUSTOMER', customerCategory, organizationId: resolvedOrgId },
+    details: { email: user.email, role: 'CUSTOMER', guestId: user.verifiedIdCode, organizationId: resolvedOrgId },
     ipAddress: req.ip,
   });
 
+  let welcomeEmailStatus = { sent: false };
+  try {
+    welcomeEmailStatus = await sendWelcomeEmail({
+      email: user.email,
+      name: user.name,
+      guestId: user.verifiedIdCode,
+      phone: user.phone,
+    });
+  } catch (mailErr) {
+    welcomeEmailStatus = { sent: false, reason: mailErr.message };
+  }
+
   const token = generateToken(user);
-  sendSuccess(res, { token, user: sanitizeUser(user) }, 'Registration successful.', 201);
+  sendSuccess(
+    res,
+    { token, user: sanitizeUser(user), welcomeEmailStatus },
+    `Welcome to FeastFlow! Your Guest ID (${user.verifiedIdCode}) has been emailed to ${user.email}.`,
+    201
+  );
 });
 
 const login = asyncHandler(async (req, res) => {

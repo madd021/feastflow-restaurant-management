@@ -66,15 +66,13 @@ describe('Food Court & Canteen Full-Stack Backend API Integration Tests', () => 
       email: uniqEmail,
       phone: '9800001122',
       password: 'Password@123',
-      customerCategory: 'STUDENT',
       otp: devOtp,
-      idProofUrl: '/uploads/id-proofs/sample.jpg',
     });
     expect(regRes.status).toBe(201);
     expect(regRes.body.data.user.isEmailVerified).toBe(true);
-    expect(regRes.body.data.user.customerCategory).toBe('STUDENT');
-    expect(regRes.body.data.user.isIdVerified).toBe(false);
-    expect(regRes.body.data.user.verifiedIdCode).toBeNull();
+    expect(regRes.body.data.user.isIdVerified).toBe(true);
+    expect(regRes.body.data.user.verifiedIdCode).toMatch(/^GST-\d+$/);
+    expect(regRes.body.data.welcomeEmailStatus?.sent).toBe(true);
     customer2Token = regRes.body.data.token;
     customer2Id = regRes.body.data.user.id;
 
@@ -552,12 +550,24 @@ describe('Food Court & Canteen Full-Stack Backend API Integration Tests', () => 
     expect(ordersCsv.text).toContain('Order #');
   });
 
-  test('Admin ID Proof Verification: Unverified customer cannot order until Admin verifies & issues Canteen ID', async () => {
+  test('Admin ID Proof Verification: Unverified customer cannot order until Admin verifies & issues ID', async () => {
     const menuRes = await request(app).get('/api/menu?search=101');
     const burger = menuRes.body.data[0];
     expect(burger).toBeDefined();
 
-    // 1. Newly registered customer2 (unverified) CANNOT place an order yet
+    // Mark customer2 temporarily unverified to verify the Admin ID verification flow still enforces 403
+    await prisma.user.update({
+      where: { id: customer2Id },
+      data: {
+        isIdVerified: false,
+        idProofStatus: 'PENDING',
+        verifiedIdCode: null,
+        customerCategory: 'STUDENT',
+        idProofUrl: '/uploads/id-proofs/sample.jpg',
+      },
+    });
+
+    // 1. Unverified customer2 CANNOT place an order yet
     const unverifiedOrder = await request(app)
       .post('/api/orders')
       .set('Authorization', `Bearer ${customer2Token}`)
@@ -743,6 +753,14 @@ describe('Food Court & Canteen Full-Stack Backend API Integration Tests', () => 
           ],
         });
       expect(badSauce.status).toBe(400);
+
+      // Email bill endpoint sends PDF bill directly for the order
+      const emailBillRes = await request(app)
+        .post(`/api/orders/${created.id}/email-bill`)
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send({});
+      expect(emailBillRes.status).toBe(200);
+      expect(emailBillRes.body.data.sent).toBe(true);
     } finally {
       await prisma.order.delete({ where: { id: created.id } }).catch(() => {});
     }

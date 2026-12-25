@@ -7,15 +7,12 @@ import {
   Minus,
   ShoppingBag,
   ArrowRight,
-  CheckCircle2,
   ShieldCheck,
   CreditCard,
-  Smartphone,
-  Landmark,
-  Wallet,
   Mail,
-  Crown,
   Gift,
+  Lock,
+  CheckCircle2,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api, { getErrorMessage } from '../../services/api';
@@ -23,48 +20,29 @@ import { useCart } from '../../context/CartContext';
 import { useAuth } from '../../context/AuthContext';
 import { formatINR, getImageUrl } from '../../utils/format';
 import { Card, EmptyState } from '../../components/UI';
+import RazorpayDummyModal from '../../components/RazorpayDummyModal';
 
 const NAME_REGEX = /^[a-zA-Z\s.'-]{2,100}$/;
 const PHONE_REGEX = /^\d{10}$/;
-const UPI_REGEX = /^[a-zA-Z0-9._-]{2,}@[a-zA-Z]{2,}$/;
-
-const BANKS = ['State Bank of India (SBI)', 'HDFC Bank', 'ICICI Bank', 'Axis Bank', 'Kotak Mahindra', 'Bank of Baroda'];
-
-function isValidExpiry(mmYy) {
-  const m = String(mmYy || '').trim().match(/^(\d{2})\/(\d{2})$/);
-  if (!m) return false;
-  const month = Number(m[1]);
-  const year = 2000 + Number(m[2]);
-  if (month < 1 || month > 12) return false;
-  return new Date(year, month, 0, 23, 59, 59) >= new Date();
-}
 
 export default function CartCheckoutPage() {
   const { items, updateQuantity, removeItem, clearCart, subtotal, gstRate, gstAmount, grandTotal } = useCart();
   const { user, isAuthenticated, refreshUser } = useAuth();
   const navigate = useNavigate();
 
-  const canUseVip = Boolean(user?.isVip || user?.role === 'ADMIN');
   const isUnverifiedCustomer = isAuthenticated && user?.role === 'CUSTOMER' && !user?.isIdVerified;
   const availablePoints = user?.role === 'CUSTOMER' ? Number(Number(user?.loyaltyPoints || 0).toFixed(2)) : 0;
   const maxRedeemable = Number(Math.min(availablePoints, grandTotal).toFixed(2));
 
   const [customerName, setCustomerName] = useState(user?.name || '');
   const [customerPhone, setCustomerPhone] = useState((user?.phone || '').replace(/\D/g, '').slice(0, 10));
-  const [orderType, setOrderType] = useState('NORMAL');
-  const [paymentMode, setPaymentMode] = useState('CASH_AT_COUNTER'); // 'CASH_AT_COUNTER' | 'PAY_NOW'
-  const [onlineMethod, setOnlineMethod] = useState('UPI'); // 'UPI' | 'DEBIT_CARD' | 'CREDIT_CARD' | 'NET_BANKING'
-  const [upiId, setUpiId] = useState('');
-  const [cardNumber, setCardNumber] = useState('');
-  const [cardHolder, setCardHolder] = useState('');
-  const [cardExpiry, setCardExpiry] = useState('');
-  const [cardCvv, setCardCvv] = useState('');
-  const [bankName, setBankName] = useState(BANKS[0]);
   const [diningMode, setDiningMode] = useState('DINE_IN'); // 'DINE_IN' | 'TAKEAWAY' | 'DELIVERY'
   const [tableNumber, setTableNumber] = useState('Table 4');
   const [applyPoints, setApplyPoints] = useState(false);
   const [pointsToRedeem, setPointsToRedeem] = useState('');
   const [notes, setNotes] = useState('');
+  const [razorpayOpen, setRazorpayOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   const parsedRedeem = applyPoints
     ? Number(Math.min(Math.max(0, Number(pointsToRedeem) || 0), maxRedeemable).toFixed(2))
@@ -78,7 +56,6 @@ export default function CartCheckoutPage() {
       setPointsToRedeem(String(maxRedeemable));
     }
   }, [applyPoints, maxRedeemable, pointsToRedeem]);
-  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (user) {
@@ -87,99 +64,7 @@ export default function CartCheckoutPage() {
     }
   }, [user]);
 
-  useEffect(() => {
-    if (orderType === 'VIP' && !canUseVip) {
-      setOrderType('NORMAL');
-    }
-  }, [canUseVip, orderType]);
-
-  const handleCardNumberChange = (val) => {
-    const digits = val.replace(/\D/g, '').slice(0, 16);
-    const grouped = digits.replace(/(\d{4})(?=\d)/g, '$1 ');
-    setCardNumber(grouped);
-  };
-
-  const handleExpiryChange = (val) => {
-    const digits = val.replace(/\D/g, '').slice(0, 4);
-    if (digits.length >= 3) {
-      setCardExpiry(`${digits.slice(0, 2)}/${digits.slice(2)}`);
-    } else {
-      setCardExpiry(digits);
-    }
-  };
-
-  const handleCheckout = async (e) => {
-    e.preventDefault();
-
-    if (!isAuthenticated) {
-      toast.error('Please sign in first to place an order.');
-      navigate('/login', { state: { from: { pathname: '/cart' } } });
-      return;
-    }
-
-    if (isUnverifiedCustomer) {
-      toast.error('Your ID proof must be verified by Admin before placing orders.');
-      return;
-    }
-
-    if (items.length === 0) {
-      toast.error('Your cart is empty.');
-      return;
-    }
-
-    if (!NAME_REGEX.test(customerName.trim())) {
-      toast.error('Customer name must contain only letters and spaces (2–100 chars).');
-      return;
-    }
-
-    if (!PHONE_REGEX.test(customerPhone.trim())) {
-      toast.error('Phone number must be exactly 10 numeric digits.');
-      return;
-    }
-
-    const effectiveMethod = paymentMode === 'CASH_AT_COUNTER' ? 'CASH_AT_COUNTER' : onlineMethod;
-    let paymentDetails;
-
-    if (paymentMode === 'PAY_NOW') {
-      if (onlineMethod === 'UPI') {
-        if (!UPI_REGEX.test(upiId.trim())) {
-          toast.error('Enter a valid UPI ID (e.g., madhav@okaxis).');
-          return;
-        }
-        paymentDetails = { upiId: upiId.trim() };
-      } else if (onlineMethod === 'DEBIT_CARD' || onlineMethod === 'CREDIT_CARD') {
-        const rawDigits = cardNumber.replace(/\s+/g, '');
-        if (!/^\d{16}$/.test(rawDigits)) {
-          toast.error('Card number must be 16 digits.');
-          return;
-        }
-        if (!NAME_REGEX.test(cardHolder.trim())) {
-          toast.error('Enter a valid cardholder name (letters only).');
-          return;
-        }
-        if (!isValidExpiry(cardExpiry)) {
-          toast.error('Enter a valid non-expired MM/YY card expiry.');
-          return;
-        }
-        if (!/^\d{3,4}$/.test(cardCvv)) {
-          toast.error('CVV must be 3 or 4 numeric digits.');
-          return;
-        }
-        paymentDetails = {
-          cardNumber: rawDigits,
-          cardHolder: cardHolder.trim(),
-          cardExpiry: cardExpiry.trim(),
-          cardCvv: cardCvv.trim(),
-        };
-      } else if (onlineMethod === 'NET_BANKING') {
-        if (!bankName) {
-          toast.error('Please choose a bank for Net Banking.');
-          return;
-        }
-        paymentDetails = { bankName };
-      }
-    }
-
+  const placeOrderRequest = async ({ paymentMethod, paymentDetails }) => {
     setSubmitting(true);
     try {
       const idempotencyKey = `web_${user.id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -195,8 +80,8 @@ export default function CartCheckoutPage() {
         customerName: customerName.trim(),
         customerPhone: customerPhone.trim(),
         customerEmail: user?.email,
-        orderType,
-        paymentMethod: effectiveMethod,
+        orderType: 'NORMAL',
+        paymentMethod,
         paymentDetails,
         notes: combinedNotes,
         redeemPoints: parsedRedeem,
@@ -230,6 +115,7 @@ export default function CartCheckoutPage() {
       });
 
       const created = res.data.data;
+      setRazorpayOpen(false);
       clearCart();
       setApplyPoints(false);
       setPointsToRedeem('');
@@ -237,16 +123,54 @@ export default function CartCheckoutPage() {
         await refreshUser();
       }
       toast.success(
-        `Order #${created.orderNumber} placed! ${
+        `Order #${created.orderNumber} paid & placed! ${
           created.pointsEarned > 0 ? `+${Number(created.pointsEarned).toFixed(2)} pts earned! ` : ''
-        }${created.billEmailStatus?.sent ? `Bill emailed to ${user.email}` : 'PDF bill ready.'}`
+        }${created.billEmailStatus?.sent ? `PDF bill emailed to ${user.email}` : 'PDF bill ready.'}`
       );
       navigate('/orders', { state: { highlightOrderId: created.id, newlyPlacedOrder: created } });
     } catch (err) {
+      setRazorpayOpen(false);
       toast.error(getErrorMessage(err));
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleCheckout = async (e) => {
+    e.preventDefault();
+
+    if (!isAuthenticated) {
+      toast.error('Please sign in first to place an order.');
+      navigate('/login', { state: { from: { pathname: '/cart' } } });
+      return;
+    }
+
+    if (isUnverifiedCustomer) {
+      toast.error('Your account is pending verification before placing orders.');
+      return;
+    }
+
+    if (items.length === 0) {
+      toast.error('Your cart is empty.');
+      return;
+    }
+
+    if (!NAME_REGEX.test(customerName.trim())) {
+      toast.error('Customer name must contain only letters and spaces (2–100 chars).');
+      return;
+    }
+
+    if (!PHONE_REGEX.test(customerPhone.trim())) {
+      toast.error('Phone number must be exactly 10 numeric digits.');
+      return;
+    }
+
+    if (payableTotal === 0) {
+      await placeOrderRequest({ paymentMethod: 'UPI', paymentDetails: { upiId: 'points@feastflow' } });
+      return;
+    }
+
+    setRazorpayOpen(true);
   };
 
   if (items.length === 0) {
@@ -254,11 +178,11 @@ export default function CartCheckoutPage() {
       <div className="mx-auto max-w-4xl px-4 py-16">
         <EmptyState
           title="Your shopping cart is empty"
-          description="Explore our freshly prepared dishes across Fast Food, South Indian, Beverages, Chinese, and Meals counters."
+          description="Explore our wood-fired pizzas, layered mocktails, burgers, South Indian classics, Chinese, biryani, and chef meals."
           action={
             <Link
               to="/menu"
-              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-600 to-amber-500 px-6 py-3 text-sm font-bold text-white shadow-sm hover:opacity-95"
+              className="inline-flex items-center gap-2 rounded-full bg-[#b8343a] px-6 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#2a1a12] transition"
             >
               <ShoppingBag className="h-4 w-4" /> Browse Food Menu
             </Link>
@@ -268,17 +192,13 @@ export default function CartCheckoutPage() {
     );
   }
 
-  const priorityOptions = [
-    { value: 'NORMAL', label: 'Normal', allowed: true },
-    { value: 'EXPRESS', label: 'Express', allowed: true },
-    ...(canUseVip ? [{ value: 'VIP', label: 'VIP', allowed: true }] : []),
-  ];
-
   return (
-    <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+    <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 text-[#2a1a12]">
       <div className="mb-7">
-        <span className="text-[11px] font-bold uppercase tracking-widest text-orange-600">Express Checkout</span>
-        <h1 className="mt-1 font-display text-3xl font-bold text-slate-900 dark:text-white">
+        <span className="font-mono text-[11px] font-bold uppercase tracking-widest text-[#b8343a]">
+          Express Checkout
+        </span>
+        <h1 className="mt-1 font-display text-3xl font-bold text-[#2a1a12]">
           Shopping Cart &amp; Billing
         </h1>
       </div>
@@ -286,7 +206,7 @@ export default function CartCheckoutPage() {
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
         {/* Cart Items */}
         <div className="lg:col-span-7 space-y-4">
-          <Card className="divide-y divide-slate-100 dark:divide-slate-800/80 overflow-hidden">
+          <Card className="divide-y divide-[rgba(42,26,18,0.1)] overflow-hidden">
             <AnimatePresence initial={false}>
               {items.map((item) => (
                 <motion.div
@@ -303,7 +223,7 @@ export default function CartCheckoutPage() {
                       <img
                         src={getImageUrl(item.imageUrl)}
                         alt={item.name}
-                        className="h-16 w-16 rounded-2xl object-cover bg-slate-100 shrink-0 shadow-sm"
+                        className="h-16 w-16 rounded-2xl object-cover bg-[#f4efe7] shrink-0 shadow-sm"
                       />
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
@@ -321,12 +241,12 @@ export default function CartCheckoutPage() {
                     </div>
 
                     <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
-                      <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-1">
+                      <div className="flex items-center gap-2 rounded-xl border border-[rgba(42,26,18,0.16)] bg-[#f4efe7] p-1">
                         <motion.button
                           whileTap={{ scale: 0.85 }}
                           type="button"
                           onClick={() => updateQuantity(item.id, item.quantity - 1)}
-                          className="rounded-lg bg-white p-1.5 text-slate-700 shadow-sm"
+                          className="rounded-lg bg-white p-1.5 text-[#2a1a12] shadow-sm"
                         >
                           <Minus className="h-3.5 w-3.5" />
                         </motion.button>
@@ -348,7 +268,7 @@ export default function CartCheckoutPage() {
                       <button
                         type="button"
                         onClick={() => removeItem(item.id)}
-                        className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                        className="rounded-lg p-1.5 text-[#2a1a12]/45 hover:bg-rose-50 hover:text-rose-600"
                         aria-label={`Remove ${item.name}`}
                       >
                         <Trash2 className="h-4 w-4" />
@@ -357,7 +277,7 @@ export default function CartCheckoutPage() {
                   </div>
 
                   {item.customization?.breakdown?.length > 0 && (
-                    <div className="rounded-xl border border-dashed border-[rgba(42,26,18,0.18)] bg-[#fffaf5] px-3.5 py-2.5">
+                    <div className="rounded-xl border border-dashed border-[rgba(42,26,18,0.18)] bg-[#f4efe7]/65 px-3.5 py-2.5">
                       <p className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[#b8343a]">
                         Customizations &amp; Price Breakdown
                       </p>
@@ -380,7 +300,7 @@ export default function CartCheckoutPage() {
                         ))}
                       </div>
                       <div className="mt-2 flex items-center justify-between border-t border-dashed border-[rgba(42,26,18,0.15)] pt-1.5 text-xs font-bold text-[#2a1a12]">
-                        <span>Real Customized Price (per pizza)</span>
+                        <span>Real Customized Price (per item)</span>
                         <span className="font-mono text-[#b8343a]">{formatINR(item.price)}</span>
                       </div>
                     </div>
@@ -391,13 +311,13 @@ export default function CartCheckoutPage() {
           </Card>
 
           <div className="flex justify-between items-center px-1">
-            <Link to="/menu" className="text-xs font-bold text-orange-600 hover:underline">
+            <Link to="/menu" className="text-xs font-bold text-[#b8343a] hover:underline">
               + Add more dishes
             </Link>
             <button
               type="button"
               onClick={clearCart}
-              className="text-xs font-semibold text-slate-500 hover:text-rose-600"
+              className="text-xs font-semibold text-[#2a1a12]/60 hover:text-rose-600"
             >
               Clear Cart
             </button>
@@ -407,29 +327,23 @@ export default function CartCheckoutPage() {
         {/* Checkout Panel */}
         <div className="lg:col-span-5">
           <Card className="p-6 sticky top-24">
-            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white mb-3">
+            <h2 className="text-lg font-extrabold text-[#2a1a12] mb-3">
               Order &amp; Billing Summary
             </h2>
 
             {!isAuthenticated && (
-              <div className="mb-4 flex items-center justify-between gap-2 rounded-xl border border-orange-500/35 bg-orange-500/10 px-3.5 py-2.5 text-xs text-orange-700 dark:text-amber-300">
+              <div className="mb-4 flex items-center justify-between gap-2 rounded-xl border border-[#d9942a]/40 bg-[#f1d6c1]/55 px-3.5 py-2.5 text-xs text-[#2a1a12]">
                 <span>Please sign in to place your order and receive your emailed bill.</span>
-                <Link to="/login" state={{ from: { pathname: '/cart' } }} className="shrink-0 font-bold underline">
+                <Link to="/login" state={{ from: { pathname: '/cart' } }} className="shrink-0 font-bold text-[#b8343a] underline">
                   Sign In
                 </Link>
-              </div>
-            )}
-
-            {isUnverifiedCustomer && (
-              <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-300">
-                <strong>ID Pending Admin Verification:</strong> Once Admin verifies your ID proof, your Restaurant Guest ID is issued and checkout unlocks.
               </div>
             )}
 
             <form onSubmit={handleCheckout} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  <label className="block font-mono text-[10px] font-bold uppercase tracking-wider text-[#2a1a12]/60">
                     Customer Name *
                   </label>
                   <input
@@ -438,11 +352,11 @@ export default function CartCheckoutPage() {
                     value={customerName}
                     onChange={(e) => setCustomerName(e.target.value)}
                     placeholder="Enter your name"
-                    className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm focus:border-orange-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                    className="mt-1 w-full rounded-xl border border-[rgba(42,26,18,0.18)] bg-[#f4efe7]/65 px-3.5 py-2 text-sm text-[#2a1a12] focus:border-[#b8343a] focus:bg-white focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  <label className="block font-mono text-[10px] font-bold uppercase tracking-wider text-[#2a1a12]/60">
                     Phone Number (10 Digits) *
                   </label>
                   <input
@@ -453,14 +367,14 @@ export default function CartCheckoutPage() {
                     value={customerPhone}
                     onChange={(e) => setCustomerPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
                     placeholder="9876543210"
-                    className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 font-mono text-sm focus:border-orange-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                    className="mt-1 w-full rounded-xl border border-[rgba(42,26,18,0.18)] bg-[#f4efe7]/65 px-3.5 py-2 font-mono text-sm text-[#2a1a12] focus:border-[#b8343a] focus:bg-white focus:outline-none"
                   />
                 </div>
               </div>
 
               {/* Restaurant Dining Service Mode + Table Selector */}
               <div className="space-y-2">
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                <label className="block font-mono text-[10px] font-bold uppercase tracking-wider text-[#2a1a12]/60">
                   Dining Service
                 </label>
                 <div className="grid grid-cols-3 gap-2">
@@ -475,8 +389,8 @@ export default function CartCheckoutPage() {
                       onClick={() => setDiningMode(mode.id)}
                       className={`rounded-xl border py-2 text-xs font-bold transition ${
                         diningMode === mode.id
-                          ? 'border-orange-600 bg-orange-50 text-orange-700 ring-1 ring-orange-500/30'
-                          : 'border-slate-200 text-slate-700 hover:border-slate-300'
+                          ? 'border-[#b8343a] bg-[#f1d6c1]/55 text-[#b8343a] ring-1 ring-[#b8343a]/25'
+                          : 'border-[rgba(42,26,18,0.14)] text-[#2a1a12]/75 hover:border-[#2a1a12]/35'
                       }`}
                     >
                       {mode.label}
@@ -488,7 +402,7 @@ export default function CartCheckoutPage() {
                     aria-label="Select Dining Table"
                     value={tableNumber}
                     onChange={(e) => setTableNumber(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800 focus:border-orange-500 focus:outline-none"
+                    className="w-full rounded-xl border border-[rgba(42,26,18,0.18)] bg-[#f4efe7]/65 px-3 py-2 text-xs font-semibold text-[#2a1a12] focus:border-[#b8343a] focus:outline-none"
                   >
                     {Array.from({ length: 16 }, (_, i) => `Table ${i + 1}`).map((t) => (
                       <option key={t} value={t}>
@@ -499,204 +413,24 @@ export default function CartCheckoutPage() {
                 )}
               </div>
 
-              {/* Order Priority without Ranks; VIP only for VIP-assigned accounts */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    Order Priority
-                  </label>
-                  {canUseVip ? (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-500">
-                      <Crown className="h-3 w-3" /> VIP Enabled
-                    </span>
-                  ) : (
-                    <span className="text-[10px] text-slate-400">VIP is for VIP-assigned accounts</span>
-                  )}
+              {/* Payment Gateway: Razorpay Dummy / Test Mode */}
+              <div className="rounded-2xl border border-blue-200 bg-blue-50/75 p-3.5 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-2 text-xs font-bold text-[#0c2451]">
+                    <CreditCard className="h-4 w-4 text-[#1a56db]" />
+                    Razorpay Secure Pay
+                  </span>
+                  <span className="rounded bg-amber-300/90 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-[#0c2451]">
+                    Test Mode
+                  </span>
                 </div>
-                <div className={`grid gap-2 ${canUseVip ? 'grid-cols-3' : 'grid-cols-2'}`}>
-                  {priorityOptions.map((opt) => (
-                    <motion.button
-                      whileTap={{ scale: 0.96 }}
-                      key={opt.value}
-                      type="button"
-                      onClick={() => setOrderType(opt.value)}
-                      className={`rounded-xl border p-2.5 text-center transition ${
-                        orderType === opt.value
-                          ? 'border-orange-600 bg-orange-50 text-orange-700 ring-1 ring-orange-500/30 dark:bg-orange-500/15 dark:text-orange-300'
-                          : 'border-slate-200 hover:border-slate-300 dark:border-slate-700'
-                      }`}
-                    >
-                      <span className="block text-xs font-bold">{opt.label}</span>
-                    </motion.button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Payment Method: Cash at Counter vs Pay Now (UPI / Debit / Credit / Net Banking) */}
-              <div className="space-y-3">
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  Payment Method
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <motion.button
-                    whileTap={{ scale: 0.96 }}
-                    type="button"
-                    onClick={() => setPaymentMode('CASH_AT_COUNTER')}
-                    className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-bold transition ${
-                      paymentMode === 'CASH_AT_COUNTER'
-                        ? 'border-navy-800 bg-navy-800 text-white shadow-sm dark:border-orange-500 dark:bg-orange-600'
-                        : 'border-slate-200 text-slate-700 dark:border-slate-700 dark:text-slate-300'
-                    }`}
-                  >
-                    <Wallet className="h-3.5 w-3.5" /> Cash at Counter
-                  </motion.button>
-                  <motion.button
-                    whileTap={{ scale: 0.96 }}
-                    type="button"
-                    onClick={() => setPaymentMode('PAY_NOW')}
-                    className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-bold transition ${
-                      paymentMode === 'PAY_NOW'
-                        ? 'border-navy-800 bg-navy-800 text-white shadow-sm dark:border-orange-500 dark:bg-orange-600'
-                        : 'border-slate-200 text-slate-700 dark:border-slate-700 dark:text-slate-300'
-                    }`}
-                  >
-                    <CreditCard className="h-3.5 w-3.5" /> Pay Now
-                  </motion.button>
-                </div>
-
-                {paymentMode === 'PAY_NOW' && (
-                  <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3.5 space-y-3 dark:border-slate-700/80 dark:bg-slate-900/60">
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                      {[
-                        { id: 'UPI', label: 'UPI', icon: Smartphone },
-                        { id: 'DEBIT_CARD', label: 'Debit Card', icon: CreditCard },
-                        { id: 'CREDIT_CARD', label: 'Credit Card', icon: CreditCard },
-                        { id: 'NET_BANKING', label: 'Net Banking', icon: Landmark },
-                      ].map((m) => (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => setOnlineMethod(m.id)}
-                          className={`flex flex-col items-center gap-1 rounded-xl border px-2 py-2 text-[11px] font-bold transition ${
-                            onlineMethod === m.id
-                              ? 'border-orange-500 bg-orange-500/15 text-orange-600 dark:text-amber-300'
-                              : 'border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                          }`}
-                        >
-                          <m.icon className="h-3.5 w-3.5" />
-                          <span>{m.label}</span>
-                        </button>
-                      ))}
-                    </div>
-
-                    {onlineMethod === 'UPI' && (
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                          UPI ID *
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={upiId}
-                          onChange={(e) => setUpiId(e.target.value.replace(/\s/g, ''))}
-                          placeholder="yourname@okaxis"
-                          className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                        />
-                      </div>
-                    )}
-
-                    {(onlineMethod === 'DEBIT_CARD' || onlineMethod === 'CREDIT_CARD') && (
-                      <div className="space-y-2.5">
-                        <div>
-                          <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                            16-Digit {onlineMethod === 'DEBIT_CARD' ? 'Debit' : 'Credit'} Card Number *
-                          </label>
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            required
-                            value={cardNumber}
-                            onChange={(e) => handleCardNumberChange(e.target.value)}
-                            placeholder="1234 5678 9012 3456"
-                            className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                            Cardholder Name *
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={cardHolder}
-                            onChange={(e) => setCardHolder(e.target.value)}
-                            placeholder="Name on card"
-                            className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                          />
-                        </div>
-                        <div className="grid grid-cols-2 gap-2.5">
-                          <div>
-                            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                              Expiry (MM/YY) *
-                            </label>
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              maxLength={5}
-                              required
-                              value={cardExpiry}
-                              onChange={(e) => handleExpiryChange(e.target.value)}
-                              placeholder="08/28"
-                              className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                              CVV *
-                            </label>
-                            <input
-                              type="password"
-                              inputMode="numeric"
-                              maxLength={onlineMethod === 'CREDIT_CARD' ? 4 : 3}
-                              required
-                              value={cardCvv}
-                              onChange={(e) =>
-                                setCardCvv(
-                                  e.target.value.replace(/\D/g, '').slice(0, onlineMethod === 'CREDIT_CARD' ? 4 : 3)
-                                )
-                              }
-                              placeholder="123"
-                              className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                            />
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {onlineMethod === 'NET_BANKING' && (
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                          Select Bank *
-                        </label>
-                        <select
-                          value={bankName}
-                          onChange={(e) => setBankName(e.target.value)}
-                          className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                        >
-                          {BANKS.map((b) => (
-                            <option key={b} value={b}>
-                              {b}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
-                  </div>
-                )}
+                <p className="text-[11px] text-slate-600">
+                  Pay securely online using <strong>UPI, Debit/Credit Card, Netbanking, or Wallet</strong> via Razorpay Dummy Checkout. No real money is charged.
+                </p>
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                <label className="block font-mono text-[10px] font-bold uppercase tracking-wider text-[#2a1a12]/60">
                   Cooking Notes (Optional)
                 </label>
                 <input
@@ -704,7 +438,7 @@ export default function CartCheckoutPage() {
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   placeholder="E.g., Less spicy, extra cheese..."
-                  className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm focus:border-orange-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  className="mt-1 w-full rounded-xl border border-[rgba(42,26,18,0.18)] bg-[#f4efe7]/65 px-3.5 py-2 text-sm text-[#2a1a12] focus:border-[#b8343a] focus:bg-white focus:outline-none"
                 />
               </div>
 
@@ -776,12 +510,12 @@ export default function CartCheckoutPage() {
                 </div>
               )}
 
-              <div className="rounded-2xl border border-slate-200/70 bg-slate-50/90 p-4 space-y-2 text-sm dark:border-slate-800 dark:bg-slate-900/70">
-                <div className="flex justify-between text-xs text-slate-600 dark:text-slate-300">
+              <div className="rounded-2xl border border-[rgba(42,26,18,0.12)] bg-[#f4efe7]/75 p-4 space-y-2 text-sm">
+                <div className="flex justify-between text-xs text-[#2a1a12]/70">
                   <span>Subtotal</span>
                   <span className="font-mono">{formatINR(subtotal)}</span>
                 </div>
-                <div className="flex justify-between text-xs text-slate-600 dark:text-slate-300">
+                <div className="flex justify-between text-xs text-[#2a1a12]/70">
                   <span>GST ({gstRate}%)</span>
                   <span className="font-mono">{formatINR(gstAmount)}</span>
                 </div>
@@ -791,12 +525,12 @@ export default function CartCheckoutPage() {
                     <span className="font-mono">-{formatINR(parsedRedeem)}</span>
                   </div>
                 )}
-                <div className="flex justify-between border-t border-slate-200 pt-2.5 text-base font-extrabold text-slate-900 dark:border-slate-700 dark:text-white">
+                <div className="flex justify-between border-t border-dashed border-[rgba(42,26,18,0.2)] pt-2.5 text-base font-extrabold text-[#2a1a12]">
                   <span>Grand Total</span>
-                  <span className="font-mono text-orange-600 dark:text-orange-400">{formatINR(payableTotal)}</span>
+                  <span className="font-mono text-[#b8343a]">{formatINR(payableTotal)}</span>
                 </div>
                 {projectedPointsEarned > 0 && (
-                  <p className="text-right text-[11px] font-semibold text-amber-700">
+                  <p className="text-right text-[11px] font-semibold text-amber-800">
                     You&apos;ll earn +{projectedPointsEarned.toFixed(2)} pts (10%) on this bill
                   </p>
                 )}
@@ -807,35 +541,49 @@ export default function CartCheckoutPage() {
                 whileTap={{ scale: 0.97 }}
                 type="submit"
                 disabled={submitting}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-orange-600 to-amber-500 py-3.5 text-sm font-bold text-white shadow-glow hover:opacity-95 disabled:opacity-50 transition"
+                className="flex w-full items-center justify-center gap-2 rounded-full bg-[#1a56db] py-3.5 text-sm font-bold text-white shadow-md hover:bg-[#0c2451] disabled:opacity-50 transition"
               >
                 {submitting ? (
-                  'Placing Order...'
-                ) : isAuthenticated ? (
+                  'Processing Order...'
+                ) : !isAuthenticated ? (
                   <>
-                    <CheckCircle2 className="h-4 w-4" /> Confirm &amp; Place Order
+                    Sign In to Checkout <ArrowRight className="h-4 w-4" />
+                  </>
+                ) : payableTotal === 0 ? (
+                  <>
+                    <CheckCircle2 className="h-4 w-4" /> Confirm Order (Paid by Points)
                   </>
                 ) : (
                   <>
-                    Sign In to Checkout <ArrowRight className="h-4 w-4" />
+                    <Lock className="h-4 w-4" /> Pay {formatINR(payableTotal)} with Razorpay
                   </>
                 )}
               </motion.button>
 
               {isAuthenticated && user?.email && (
-                <p className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
-                  <Mail className="h-3.5 w-3.5 text-orange-400 shrink-0" />
-                  PDF bill will be automatically emailed to <strong className="text-slate-300">{user.email}</strong>
+                <p className="flex items-center justify-center gap-1.5 text-[11px] text-[#2a1a12]/65">
+                  <Mail className="h-3.5 w-3.5 text-[#b8343a] shrink-0" />
+                  PAID PDF bill will be emailed to <strong>{user.email}</strong>
                 </p>
               )}
-              <p className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
-                Verified Order &amp; Tax Billing Protection
+              <p className="flex items-center justify-center gap-1.5 text-[11px] text-[#2a1a12]/55">
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+                Verified Razorpay Test Gateway &amp; GST Tax Billing
               </p>
             </form>
           </Card>
         </div>
       </div>
+
+      <RazorpayDummyModal
+        open={razorpayOpen}
+        amount={payableTotal}
+        customerName={customerName}
+        customerPhone={customerPhone}
+        customerEmail={user?.email}
+        onClose={() => setRazorpayOpen(false)}
+        onSuccess={placeOrderRequest}
+      />
     </div>
   );
 }

@@ -17,6 +17,7 @@ router.use(authenticate);
 router.post('/', authorize('CUSTOMER', 'CASHIER', 'ADMIN'), validate(createOrderSchema), orderController.createOrder);
 router.get('/', orderController.getOrders);
 router.get('/:id/bill', orderController.downloadOrderBillPdf);
+router.post('/:id/email-bill', orderController.emailOrderBill);
 router.get('/:id', orderController.getOrderById);
 router.patch('/:id/status', authorize('KITCHEN_STAFF', 'ADMIN'), validate(updateOrderStatusSchema), orderController.updateOrderStatus);
 router.patch('/:id/priority', authorize('KITCHEN_STAFF', 'ADMIN'), validate(updateOrderPrioritySchema), orderController.updateOrderPriority);

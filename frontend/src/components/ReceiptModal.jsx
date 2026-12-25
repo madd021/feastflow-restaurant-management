@@ -1,11 +1,15 @@
 import { useState } from 'react';
-import { Printer, Download, X, UtensilsCrossed } from 'lucide-react';
+import { Printer, Download, Mail, X, UtensilsCrossed } from 'lucide-react';
 import toast from 'react-hot-toast';
+import api, { getErrorMessage } from '../services/api';
 import { formatDateTime, formatINR, ORDER_STATUS_META, PAYMENT_STATUS_META, PRIORITY_META } from '../utils/format';
 import { downloadOrderBillPdf, extractBlobErrorMessage } from '../utils/download';
 
 export default function ReceiptModal({ order, onClose }) {
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [emailingBill, setEmailingBill] = useState(false);
+  const [showEmailInput, setShowEmailInput] = useState(false);
+  const [targetEmail, setTargetEmail] = useState('');
   if (!order) return null;
 
   const statusMeta = ORDER_STATUS_META[order.status] || { label: order.status, color: '' };
@@ -28,6 +32,26 @@ export default function ReceiptModal({ order, onClose }) {
     }
   };
 
+  const handleEmailBill = async (e) => {
+    e?.preventDefault?.();
+    setEmailingBill(true);
+    try {
+      const payload = targetEmail.trim() ? { email: targetEmail.trim() } : {};
+      const res = await api.post(`/orders/${order.id}/email-bill`, payload);
+      const status = res.data?.data;
+      if (status?.mode === 'local-preview') {
+        toast(res.data?.message || `Bill queued in preview mode for ${status?.to}`, { icon: '⚠️' });
+      } else {
+        toast.success(`PDF bill emailed to ${status?.to || targetEmail}!`);
+      }
+      setShowEmailInput(false);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    } finally {
+      setEmailingBill(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#2a1a12]/70 p-4 backdrop-blur-sm">
       <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto drop-shadow-2xl">
@@ -40,6 +64,15 @@ export default function ReceiptModal({ order, onClose }) {
             <p className="font-mono text-[10px] uppercase tracking-wider text-[#2a1a12]/60">Tax Invoice &amp; Kitchen Token</p>
           </div>
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowEmailInput((v) => !v)}
+              disabled={emailingBill}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(42,26,18,0.2)] bg-white px-3 py-2 text-xs font-semibold text-[#2a1a12] shadow-sm hover:border-[#b8343a] hover:text-[#b8343a] disabled:opacity-50"
+            >
+              <Mail className="h-4 w-4" />
+              {emailingBill ? 'Sending...' : 'Email Bill'}
+            </button>
             <button
               type="button"
               onClick={handleDownloadPdf}
@@ -67,6 +100,28 @@ export default function ReceiptModal({ order, onClose }) {
             </button>
           </div>
         </div>
+
+        {showEmailInput && (
+          <form
+            onSubmit={handleEmailBill}
+            className="no-print flex flex-wrap items-center gap-2 border-b border-dashed border-[rgba(42,26,18,0.16)] bg-[#f4efe7] px-6 py-3"
+          >
+            <input
+              type="email"
+              value={targetEmail}
+              onChange={(e) => setTargetEmail(e.target.value)}
+              placeholder="Customer email (leave blank for account email)"
+              className="min-w-[200px] flex-1 rounded-full border border-[rgba(42,26,18,0.2)] bg-white px-3.5 py-1.5 text-xs text-[#2a1a12] focus:border-[#b8343a] focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={emailingBill}
+              className="rounded-full bg-[#b8343a] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#2a1a12] disabled:opacity-50"
+            >
+              {emailingBill ? 'Sending...' : 'Send PDF'}
+            </button>
+          </form>
+        )}
 
         <div className="p-6 space-y-5 text-sm">
           <div className="flex flex-col items-center text-center">

@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { UserPlus, Mail, Upload, ShieldCheck, CheckCircle2, Building2 } from 'lucide-react';
+import { Mail, ShieldCheck } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuth } from '../../context/AuthContext';
 import api, { getErrorMessage } from '../../services/api';
@@ -8,40 +8,21 @@ import api, { getErrorMessage } from '../../services/api';
 const NAME_REGEX = /^[a-zA-Z\s.'-]{2,100}$/;
 const PHONE_REGEX = /^\d{10}$/;
 
-const DEFAULT_CUSTOMER_CATEGORY = 'VISITOR';
-
 export default function RegisterPage() {
   const { register } = useAuth();
   const navigate = useNavigate();
 
-  const [organizations, setOrganizations] = useState([]);
   const [form, setForm] = useState({
     name: '',
     email: '',
     phone: '',
     password: '',
-    customerCategory: DEFAULT_CUSTOMER_CATEGORY,
-    organizationId: '',
     otp: '',
   });
-  const [idProofFile, setIdProofFile] = useState(null);
   const [otpSent, setOtpSent] = useState(false);
   const [sendingOtp, setSendingOtp] = useState(false);
   const [devOtpHint, setDevOtpHint] = useState('');
   const [submitting, setSubmitting] = useState(false);
-
-  useEffect(() => {
-    api
-      .get('/auth/organizations')
-      .then((res) => {
-        const orgs = res.data.data || [];
-        setOrganizations(orgs);
-        if (orgs.length > 0) {
-          setForm((prev) => ({ ...prev, organizationId: prev.organizationId || orgs[0].id }));
-        }
-      })
-      .catch(() => {});
-  }, []);
 
   const handleSendOtp = async () => {
     if (!form.email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
@@ -52,14 +33,10 @@ export default function RegisterPage() {
     try {
       const res = await api.post('/auth/send-otp', {
         email: form.email.trim(),
-        name: form.name.trim() || 'Customer',
+        name: form.name.trim() || 'Guest',
       });
       setOtpSent(true);
-      if (res.data?.data?.devOtp) {
-        setDevOtpHint(res.data.data.devOtp);
-      } else {
-        setDevOtpHint('');
-      }
+      setDevOtpHint(res.data?.data?.devOtp || '');
       toast.success(`Verification OTP sent to ${form.email.trim()}`);
     } catch (err) {
       toast.error(getErrorMessage(err));
@@ -83,27 +60,19 @@ export default function RegisterPage() {
       toast.error('Please send and enter the 6-digit Email Verification OTP.');
       return;
     }
-    if (!idProofFile) {
-      toast.error('Please upload your valid Customer ID proof.');
-      return;
-    }
-
-    const payload = new FormData();
-    payload.append('name', form.name.trim());
-    payload.append('email', form.email.trim().toLowerCase());
-    payload.append('phone', form.phone.trim());
-    payload.append('password', form.password);
-    payload.append('customerCategory', form.customerCategory);
-    if (form.organizationId) {
-      payload.append('organizationId', form.organizationId);
-    }
-    payload.append('otp', form.otp.trim());
-    payload.append('idProof', idProofFile);
 
     setSubmitting(true);
     try {
-      await register(payload);
-      toast.success('Account created & verified! Welcome to FeastFlow.');
+      const user = await register({
+        name: form.name.trim(),
+        email: form.email.trim().toLowerCase(),
+        phone: form.phone.trim(),
+        password: form.password,
+        customerCategory: 'VISITOR',
+        otp: form.otp.trim(),
+      });
+      const guestCode = user?.verifiedIdCode ? ` (${user.verifiedIdCode})` : '';
+      toast.success(`Welcome to FeastFlow${guestCode}! Your account details were emailed to you.`);
       navigate('/menu');
     } catch (err) {
       toast.error(getErrorMessage(err));
@@ -128,33 +97,11 @@ export default function RegisterPage() {
             Create Guest Account
           </h1>
           <p className="mt-1 text-sm text-[#2a1a12]/65">
-            Verify email via OTP &amp; upload ID proof. Admin verifies your ID to issue your Restaurant Guest ID &amp; enable ordering.
+            Sign up in seconds to order fresh wood-fired dishes, earn 10% loyalty points &amp; receive your welcome pass by email.
           </p>
         </div>
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
-          {organizations.length > 0 && (
-            <div>
-              <label className="block font-mono text-[10px] font-semibold uppercase tracking-[0.18em] text-[#2a1a12]/65">
-                Restaurant / Branch *
-              </label>
-              <div className="relative mt-1">
-                <Building2 className="absolute left-3.5 top-3 h-4 w-4 text-[#2a1a12]/45" />
-                <select
-                  value={form.organizationId}
-                  onChange={(e) => setForm({ ...form, organizationId: e.target.value })}
-                  className="w-full rounded-xl border border-[rgba(42,26,18,0.18)] bg-[#f4efe7]/70 py-2.5 pl-10 pr-4 text-sm font-medium text-[#2a1a12] focus:border-[#b8343a] focus:bg-white focus:outline-none"
-                >
-                  {organizations.map((org) => (
-                    <option key={org.id} value={org.id}>
-                      {org.name} ({org.code})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          )}
-
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block font-mono text-[10px] font-semibold uppercase tracking-[0.18em] text-[#2a1a12]/65">
@@ -245,34 +192,6 @@ export default function RegisterPage() {
             )}
           </div>
 
-          {/* Mandatory Customer ID Proof Upload */}
-          <div>
-            <label className="block font-mono text-[10px] font-semibold uppercase tracking-[0.18em] text-[#2a1a12]/65 mb-1.5">
-              Upload Customer ID Proof (JPG / PNG / PDF) *
-            </label>
-            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-dashed border-[rgba(42,26,18,0.28)] bg-[#f4efe7] px-4 py-3 text-xs hover:border-[#b8343a] transition">
-              <div className="flex items-center gap-2.5 min-w-0">
-                {idProofFile ? (
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                ) : (
-                  <Upload className="h-4 w-4 text-[#b8343a] shrink-0" />
-                )}
-                <span className="truncate font-semibold text-[#2a1a12]">
-                  {idProofFile ? idProofFile.name : 'Choose ID proof file...'}
-                </span>
-              </div>
-              <span className="shrink-0 rounded-full bg-[#2a1a12] px-3 py-1 text-[10px] font-semibold text-[#fffaf5]">
-                Browse
-              </span>
-              <input
-                type="file"
-                accept=".jpg,.jpeg,.png,.webp,.pdf"
-                className="hidden"
-                onChange={(e) => setIdProofFile(e.target.files?.[0] || null)}
-              />
-            </label>
-          </div>
-
           <div>
             <label className="block font-mono text-[10px] font-semibold uppercase tracking-[0.18em] text-[#2a1a12]/65">
               Password *
@@ -293,7 +212,7 @@ export default function RegisterPage() {
             disabled={submitting}
             className="w-full rounded-full bg-[#2a1a12] py-3 text-sm font-semibold text-[#fffaf5] shadow-md hover:bg-[#b8343a] disabled:opacity-50 transition"
           >
-            {submitting ? 'Creating Verified Account...' : 'Create Account'}
+            {submitting ? 'Creating Account...' : 'Create Account'}
           </button>
         </form>
 

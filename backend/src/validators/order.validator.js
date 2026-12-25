@@ -52,6 +52,8 @@ const paymentDetailsSchema = z
     cardExpiry: z.string().trim().optional(),
     cardCvv: z.string().trim().optional(),
     bankName: z.string().trim().optional(),
+    razorpayPaymentId: z.string().trim().max(80).optional(),
+    razorpayOrderId: z.string().trim().max(80).optional(),
   })
   .optional();
 

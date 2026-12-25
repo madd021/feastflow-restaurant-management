@@ -25,8 +25,12 @@ const VALID_TRANSITIONS = {
 };
 
 function sanitizePaymentMeta(method, paymentDetails = {}) {
+  const gatewayMeta = {
+    ...(paymentDetails.razorpayPaymentId ? { razorpayPaymentId: paymentDetails.razorpayPaymentId } : {}),
+    ...(paymentDetails.razorpayOrderId ? { razorpayOrderId: paymentDetails.razorpayOrderId } : {}),
+  };
   if (method === 'UPI') {
-    return { upiId: paymentDetails.upiId };
+    return { upiId: paymentDetails.upiId, ...gatewayMeta };
   }
   if (method === 'DEBIT_CARD' || method === 'CREDIT_CARD') {
     const clean = String(paymentDetails.cardNumber || '').replace(/\s+/g, '');
@@ -34,12 +38,13 @@ function sanitizePaymentMeta(method, paymentDetails = {}) {
       cardLast4: clean.slice(-4),
       cardHolder: paymentDetails.cardHolder,
       cardExpiry: paymentDetails.cardExpiry,
+      ...gatewayMeta,
     };
   }
   if (method === 'NET_BANKING') {
-    return { bankName: paymentDetails.bankName };
+    return { bankName: paymentDetails.bankName, ...gatewayMeta };
   }
-  return null;
+  return Object.keys(gatewayMeta).length > 0 ? gatewayMeta : null;
 }
 
 function formatOrder(order) {
@@ -263,7 +268,9 @@ const createOrder = asyncHandler(async (req, res) => {
 
     const isOnlinePaid = ONLINE_PAYMENT_METHODS.includes(paymentMethod);
     const paymentStatus = totalAmount === 0 ? 'PAID' : isOnlinePaid ? 'PAID' : 'PENDING';
-    const transactionRef = isOnlinePaid
+    const transactionRef = paymentDetails?.razorpayPaymentId
+      ? paymentDetails.razorpayPaymentId
+      : isOnlinePaid
       ? `TXN-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`
       : totalAmount === 0
       ? `PTS-${Date.now().toString(36).toUpperCase()}`
@@ -535,6 +542,62 @@ const downloadOrderBillPdf = asyncHandler(async (req, res) => {
   res.send(pdfBuffer);
 });
 
+const emailOrderBill = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  const requestedEmail = req.body?.email ? String(req.body.email).trim() : '';
+  const numericId = Number(id);
+  const where = !Number.isNaN(numericId) && Number.isInteger(numericId)
+    ? { orderNumber: numericId }
+    : { id };
+
+  const [order, settings] = await Promise.all([
+    prisma.order.findUnique({
+      where,
+      include: {
+        items: true,
+        payment: true,
+        customer: { select: { email: true } },
+      },
+    }),
+    prisma.systemSetting.findUnique({ where: { key: 'DEFAULT' } }),
+  ]);
+
+  if (!order) {
+    throw new AppError('Order not found.', 404, 'ORDER_NOT_FOUND');
+  }
+
+  if (req.user.role === 'CUSTOMER' && order.customerId !== req.user.id) {
+    throw new AppError('You do not have permission to email this bill.', 403, 'FORBIDDEN');
+  }
+
+  const recipientEmail =
+    requestedEmail ||
+    order.customer?.email ||
+    (req.user.role === 'CUSTOMER' ? req.user.email : null);
+
+  if (!recipientEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
+    throw new AppError('Please provide a valid recipient email address.', 400, 'INVALID_EMAIL');
+  }
+
+  const formatted = formatOrder(order);
+  const pdfBuffer = await generateOrderBillPdfBuffer(formatted, settings || {});
+  const emailStatus = await sendOrderBillEmail({
+    recipientEmail,
+    order: formatted,
+    pdfBuffer,
+    settings: settings || {},
+    trigger: formatted.payment?.status === 'PAID' ? 'PAYMENT_COMPLETED' : 'MANUAL_SEND',
+  });
+
+  sendSuccess(
+    res,
+    emailStatus,
+    emailStatus.mode === 'local-preview'
+      ? `Bill prepared for ${recipientEmail} (configure RESEND_API_KEY or SMTP_* in backend/.env for real inbox delivery).`
+      : `Tax bill PDF emailed to ${recipientEmail}.`
+  );
+});
+
 const updateOrderStatus = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const { status: newStatus, note } = req.body;
@@ -780,6 +843,7 @@ module.exports = {
   getOrders,
   getOrderById,
   downloadOrderBillPdf,
+  emailOrderBill,
   updateOrderStatus,
   updateOrderPriority,
   cancelOrder,

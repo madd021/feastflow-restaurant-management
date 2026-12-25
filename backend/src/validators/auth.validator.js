@@ -19,7 +19,7 @@ const registerSchema = z.object({
     .trim()
     .regex(PHONE_REGEX, 'Phone number must be exactly 10 digits (no letters or symbols)'),
   password: z.string().min(6, 'Password must be at least 6 characters').max(100),
-  customerCategory: z.enum(['STUDENT', 'TEACHER', 'PROFESSOR', 'VISITOR']).default('STUDENT'),
+  customerCategory: z.enum(['STUDENT', 'TEACHER', 'PROFESSOR', 'VISITOR']).default('VISITOR'),
   organizationId: z.string().uuid('Invalid organization ID').optional().or(z.literal('')),
   otp: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit email verification OTP'),
   idProofUrl: z.string().trim().optional(),
