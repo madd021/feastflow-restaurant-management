@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env
+.env.local
+.env.production
+backend/.pgdata/
+backend/uploads/*
+!backend/uploads/.gitkeep
+coverage/
+*.log
+.DS_Store

@@ -1,0 +1,159 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --ink: #2a1a12;
+  --ink2: rgba(42, 26, 18, 0.62);
+  --ink3: rgba(42, 26, 18, 0.38);
+  --card: rgba(255, 248, 242, 0.86);
+  --line: rgba(42, 26, 18, 0.16);
+  --rasp: #b8343a;
+  --peach: #e9c9b0;
+  --peach-mist: #f1d6c1;
+  --wall-top: #cd9370;
+  --table-bottom: #d6b297;
+  --paper: #fffaf5;
+  --bg-word: #8d5a3f;
+  --ease-atelier: cubic-bezier(0.22, 0.8, 0.18, 1);
+}
+
+@layer base {
+  html,
+  body,
+  button,
+  input,
+  select,
+  textarea,
+  option,
+  th,
+  td,
+  code,
+  pre {
+    font-family: 'Times New Roman', Times, Georgia, serif !important;
+  }
+
+  body {
+    @apply font-sans antialiased selection:bg-[#b8343a]/20 selection:text-[#b8343a];
+  }
+}
+
+/* Sunlit peach plaster horizon gradient (wall top + stone table bottom) */
+.bg-ombra-wall {
+  background: linear-gradient(180deg, #cd9370 0%, #e4be9f 48%, #d6b297 50.1%, #e9c9b0 100%);
+}
+
+/* Soft late-afternoon dappled palm shadow overlay */
+@keyframes palm-sway {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+  50% {
+    transform: translate3d(14px, 8px, 0) rotate(1.6deg) scale(1.03);
+  }
+}
+
+.ombra-palm-shadow {
+  animation: palm-sway 11s ease-in-out infinite;
+}
+
+/* Scalloped paper receipt bottom border via radial-gradient */
+.ombra-scallop {
+  height: 12px;
+  width: 100%;
+  background-image: radial-gradient(circle at 10px 12px, transparent 0, transparent 7px, #fffaf5 7.5px);
+  background-size: 20px 12px;
+  background-repeat: repeat-x;
+}
+
+/* Glass slot clip path so oversized serif background word stays strictly behind the centerpiece */
+.ombra-behind-glass-clip {
+  clip-path: polygon(
+    evenodd,
+    0% 0%,
+    100% 0%,
+    100% 100%,
+    0% 100%,
+    0% 0%,
+    40% 0%,
+    40% 100%,
+    60% 100%,
+    60% 0%,
+    40% 0%
+  );
+}
+
+/* Subtle organic studio grain overlay */
+.bg-grain {
+  background-image: radial-gradient(rgba(42, 26, 18, 0.045) 1px, transparent 0);
+  background-size: 22px 22px;
+}
+
+/* Subtle luxury architectural grid */
+.bg-luxury-grid {
+  background-size: 44px 44px;
+  background-image:
+    linear-gradient(to right, rgba(42, 26, 18, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(42, 26, 18, 0.05) 1px, transparent 1px);
+}
+
+/* Rotating conic border beam */
+@keyframes spin-slow {
+  from {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+.animate-border-beam {
+  animation: spin-slow 6s linear infinite;
+}
+
+/* Shimmer light sweep across CTA buttons */
+@keyframes shimmer-sweep {
+  0% {
+    transform: translateX(-140%) skewX(-20deg);
+  }
+  100% {
+    transform: translateX(240%) skewX(-20deg);
+  }
+}
+
+.shimmer-sweep {
+  animation: shimmer-sweep 2.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(42, 26, 18, 0.22);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(42, 26, 18, 0.38);
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+}
