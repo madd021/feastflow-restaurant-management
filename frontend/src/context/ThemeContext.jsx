@@ -1,14 +1,14 @@
 import { createContext, useContext, useEffect } from 'react';
 
-const ThemeContext = createContext({ darkMode: true, toggleTheme: () => {} });
+const ThemeContext = createContext({ darkMode: false, toggleTheme: () => {} });
 
 export function ThemeProvider({ children }) {
   useEffect(() => {
-    document.documentElement.classList.add('dark');
+    document.documentElement.classList.remove('dark');
   }, []);
 
   return (
-    <ThemeContext.Provider value={{ darkMode: true, toggleTheme: () => {} }}>
+    <ThemeContext.Provider value={{ darkMode: false, toggleTheme: () => {} }}>
       {children}
     </ThemeContext.Provider>
   );

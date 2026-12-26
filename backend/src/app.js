@@ -19,6 +19,7 @@ const managementRoutes = require('./routes/management.routes');
 const inventoryRoutes = require('./routes/inventory.routes');
 
 const app = express();
+app.set('trust proxy', 1);
 
 // Security HTTP headers (allow cross-origin image loading for uploads)
 app.use(
