@@ -10,7 +10,19 @@ export function SocketProvider({ children }) {
   const [connected, setConnected] = useState(false);
 
   useEffect(() => {
-    const socketUrl = import.meta.env.VITE_SOCKET_URL || window.location.origin;
+    const explicitSocketUrl = import.meta.env.VITE_SOCKET_URL;
+    const isLocalHost =
+      typeof window !== 'undefined' &&
+      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+
+    // On serverless hosts (e.g. single-project Vercel), skip opening WebSockets unless VITE_SOCKET_URL is set
+    if (!explicitSocketUrl && !isLocalHost) {
+      setSocket(null);
+      setConnected(false);
+      return undefined;
+    }
+
+    const socketUrl = explicitSocketUrl || window.location.origin;
     const s = io(socketUrl, {
       auth: token ? { token } : undefined,
       transports: ['websocket', 'polling'],

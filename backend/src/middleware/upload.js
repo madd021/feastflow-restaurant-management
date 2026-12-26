@@ -3,13 +3,18 @@ const path = require('path');
 const fs = require('fs');
 const { AppError } = require('../utils/errors');
 
-const uploadDir = path.join(__dirname, '../../uploads');
+const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+const uploadDir = isServerless ? path.join('/tmp', 'uploads') : path.join(__dirname, '../../uploads');
 const idProofDir = path.join(uploadDir, 'id-proofs');
-if (!fs.existsSync(uploadDir)) {
-  fs.mkdirSync(uploadDir, { recursive: true });
-}
-if (!fs.existsSync(idProofDir)) {
-  fs.mkdirSync(idProofDir, { recursive: true });
+try {
+  if (!fs.existsSync(uploadDir)) {
+    fs.mkdirSync(uploadDir, { recursive: true });
+  }
+  if (!fs.existsSync(idProofDir)) {
+    fs.mkdirSync(idProofDir, { recursive: true });
+  }
+} catch {
+  // Read-only environment fallback (uploads handled safely on demand)
 }
 
 const storage = multer.diskStorage({

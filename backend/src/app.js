@@ -27,10 +27,17 @@ app.use(
   })
 );
 
-// CORS configuration
+// CORS configuration (supports same-origin Vercel deployments + localhost)
+const allowedOrigins = [
+  config.frontendUrl ? config.frontendUrl.replace(/\/$/, '') : null,
+  process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null,
+  'http://localhost:5173',
+  'http://localhost:4173',
+].filter(Boolean);
+
 app.use(
   cors({
-    origin: config.frontendUrl === '*' ? true : [config.frontendUrl, 'http://localhost:5173', 'http://localhost:4173'],
+    origin: config.frontendUrl === '*' ? true : allowedOrigins,
     credentials: true,
     exposedHeaders: ['Content-Disposition'],
   })
